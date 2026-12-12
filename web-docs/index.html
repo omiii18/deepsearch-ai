@@ -11,42 +11,34 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script>tailwind.config = { theme: { extend: { fontFamily: { j: ['"Plus Jakarta Sans"', 'sans-serif'] }, colors: { off: '#FAFAF7', br: '#EF4444', ch: '#1E293B' } } } }</script>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0
-    }
-
     html {
-      scroll-behavior: smooth
+      scroll-behavior: smooth;
     }
 
     body {
       font-family: 'Plus Jakarta Sans', sans-serif;
       background: #FAFAF7;
       color: #1E293B;
-      overflow-x: hidden
+      overflow-x: hidden;
     }
 
     .glass {
-      background: rgba(255, 255, 255, .15);
-      border: 1px solid rgba(255, 255, 255, .25);
-      backdrop-filter: blur(4px);
-      transition: all .4s ease
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(8px);
+      transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
     }
 
     .glass:hover {
-      background: rgba(255, 255, 255, .08);
-      backdrop-filter: blur(16px);
-      transform: translateY(-6px);
-      box-shadow: 0 20px 60px rgba(0, 0, 0, .15)
+      background: rgba(255, 255, 255, 0.2);
+      transform: translateY(-4px);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
     }
 
     .ov {
       border-radius: 2rem 2rem 0 0;
-      margin-top: -2rem;
       position: relative;
-      z-index: 2
+      z-index: 2;
     }
 
     .acc {
@@ -204,50 +196,88 @@
         <h2 class="text-3xl sm:text-4xl md:text-[40px] font-bold text-white leading-tight tracking-[-0.01em]">Everything
           You Need to<br class="hidden sm:block" /> Search Smarter</h2>
       </div>
-      <div class="grid md:grid-cols-3 gap-6 md:gap-8">
+      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
 
-        <div class="glass rounded-2xl p-8 md:p-10 cursor-pointer group relative overflow-hidden anim d1">
-          <div class="relative z-10 space-y-4">
-            <div
-              class="w-14 h-14 rounded-xl bg-white/20 flex items-center justify-center group-hover:bg-white/30 transition-colors">
-              <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <div class="glass rounded-2xl p-8 h-full flex flex-col justify-between anim d1">
+          <div class="space-y-4">
+            <div class="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path
                   d="M12 2a7 7 0 017 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 01-1 1h-6a1 1 0 01-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 017-7z" />
                 <path d="M9 21h6M10 17v4M14 17v4" />
               </svg>
             </div>
-            <h3 class="text-xl md:text-2xl font-bold text-white">AI-Powered Vision Search</h3>
-            <p class="text-white/80 font-medium leading-relaxed">Find any image by describing what's in it naturally.
-            </p>
+            <h3 class="text-xl font-bold text-white">Vision &amp; Model Search</h3>
+            <p class="text-white/80 text-sm leading-relaxed">Describe any photo naturally with selectable CLIP ViT-B/32,
+              ViT-L/14, RN50, or SigLIP encoders.</p>
           </div>
         </div>
 
-        <div class="glass rounded-2xl p-8 md:p-10 cursor-pointer group relative overflow-hidden anim d2">
-          <div class="relative z-10 space-y-4">
-            <div
-              class="w-14 h-14 rounded-xl bg-white/20 flex items-center justify-center group-hover:bg-white/30 transition-colors">
-              <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <div class="glass rounded-2xl p-8 h-full flex flex-col justify-between anim d2">
+          <div class="space-y-4">
+            <div class="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <rect x="3" y="11" width="18" height="11" rx="2" />
                 <path d="M7 11V7a5 5 0 0110 0v4" />
               </svg>
             </div>
-            <h3 class="text-xl md:text-2xl font-bold text-white">100% Offline & Private</h3>
-            <p class="text-white/80 font-medium leading-relaxed">Everything runs locally. Your data never leaves your
-              device.</p>
+            <h3 class="text-xl font-bold text-white">100% Offline &amp; Private</h3>
+            <p class="text-white/80 text-sm leading-relaxed">Everything runs locally with a persistent .deepsearch/
+              index. Your photos never leave your device.</p>
           </div>
         </div>
 
-        <div class="glass rounded-2xl p-8 md:p-10 cursor-pointer group relative overflow-hidden anim d3">
-          <div class="relative z-10 space-y-4">
-            <div
-              class="w-14 h-14 rounded-xl bg-white/20 flex items-center justify-center group-hover:bg-white/30 transition-colors">
-              <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <div class="glass rounded-2xl p-8 h-full flex flex-col justify-between anim d3">
+          <div class="space-y-4">
+            <div class="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
             </div>
-            <h3 class="text-xl md:text-2xl font-bold text-white">Blazing Fast Indexing</h3>
-            <p class="text-white/80 font-medium leading-relaxed">Index thousands of files in seconds with FAISS vectors.
-            </p>
+            <h3 class="text-xl font-bold text-white">Fast Batched Indexing</h3>
+            <p class="text-white/80 text-sm leading-relaxed">Configurable batch sizes (4–64) with bad-file isolation and
+              automatic OOM recovery.</p>
+          </div>
+        </div>
+
+        <div class="glass rounded-2xl p-8 h-full flex flex-col justify-between anim d1">
+          <div class="space-y-4">
+            <div class="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+                <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" />
+              </svg>
+            </div>
+            <h3 class="text-xl font-bold text-white">Voice &amp; Face Search</h3>
+            <p class="text-white/80 text-sm leading-relaxed">Speak queries offline with Whisper or group recurring
+              people locally with InsightFace.</p>
+          </div>
+        </div>
+
+        <div class="glass rounded-2xl p-8 h-full flex flex-col justify-between anim d2">
+          <div class="space-y-4">
+            <div class="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+            </div>
+            <h3 class="text-xl font-bold text-white">Sketch &amp; Time-Travel</h3>
+            <p class="text-white/80 text-sm leading-relaxed">Draw doodles to match compositions or filter by date like
+              &ldquo;receipts from last Tuesday&rdquo;.</p>
+          </div>
+        </div>
+
+        <div class="glass rounded-2xl p-8 h-full flex flex-col justify-between anim d3">
+          <div class="space-y-4">
+            <div class="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+              </svg>
+            </div>
+            <h3 class="text-xl font-bold text-white">Spotlight &amp; Image Q&amp;A</h3>
+            <p class="text-white/80 text-sm leading-relaxed">Summon search with Cmd+Shift+Space, caption photos with
+              BLIP, or chat via Ollama.</p>
           </div>
         </div>
 
@@ -279,7 +309,8 @@
           </div>
           <div
             class="flex-1 w-full rounded-2xl bg-gradient-to-br from-rose-100 to-pink-200 aspect-[4/3] flex items-center justify-center shadow-lg hover:scale-[1.03] transition-transform duration-500 overflow-hidden">
-            <video autoplay muted loop playsinline webkit-playsinline poster="" class="w-full h-full object-cover block">
+            <video autoplay muted loop playsinline webkit-playsinline poster=""
+              class="w-full h-full object-cover block">
               <source src="assets/search-demp-480p.mp4" type="video/mp4">
             </video>
           </div>
@@ -301,7 +332,8 @@
           </div>
           <div
             class="flex-1 w-full rounded-2xl bg-gradient-to-br from-sky-100 to-blue-200 aspect-[4/3] flex items-center justify-center shadow-lg hover:scale-[1.03] transition-transform duration-500 overflow-hidden">
-            <video autoplay muted loop playsinline webkit-playsinline poster="" class="w-full h-full object-cover block">
+            <video autoplay muted loop playsinline webkit-playsinline poster=""
+              class="w-full h-full object-cover block">
               <source src="assets/old-docs-demo-480p.mp4" type="video/mp4">
             </video>
           </div>
@@ -322,7 +354,8 @@
           </div>
           <div
             class="flex-1 w-full rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 aspect-[4/3] flex items-center justify-center shadow-lg hover:scale-[1.03] transition-transform duration-500 overflow-hidden">
-            <video autoplay muted loop playsinline webkit-playsinline poster="" class="w-full h-full object-cover block">
+            <video autoplay muted loop playsinline webkit-playsinline poster=""
+              class="w-full h-full object-cover block">
               <source src="assets/tags-demo-480p.mp4" type="video/mp4">
             </video>
           </div>
@@ -342,45 +375,48 @@
         <h2 class="text-3xl sm:text-4xl md:text-[40px] font-bold text-white leading-tight tracking-[-0.01em]">Built on
           World-Class AI</h2>
       </div>
-      <div class="border-2 border-white/20 rounded-3xl p-6 md:p-10 bg-white/5 backdrop-blur-sm anim d1">
-        <div class="grid md:grid-cols-3 gap-6">
+      <div class="border border-white/20 rounded-3xl p-6 md:p-10 bg-white/5 backdrop-blur-sm anim d1">
+        <div class="grid md:grid-cols-3 gap-6 items-stretch">
 
-          <div class="tc bg-white rounded-2xl p-8 text-center space-y-4 transition-all duration-300 cursor-pointer">
-            <div class="w-16 h-16 mx-auto rounded-2xl bg-br/10 flex items-center justify-center">
-              <svg class="w-8 h-8 text-br" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <div
+            class="tc bg-white rounded-2xl p-8 h-full flex flex-col items-center justify-center text-center space-y-3 transition-all duration-300">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-br/10 flex items-center justify-center">
+              <svg class="w-7 h-7 text-br" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                 <circle cx="12" cy="12" r="3" />
               </svg>
             </div>
-            <h3 class="text-2xl font-bold text-ch">CLIP</h3>
-            <p class="text-sm font-semibold text-br">OpenAI</p>
-            <p class="text-sm text-ch/50">Vision-Language Model</p>
+            <h3 class="text-xl font-bold text-ch">CLIP &amp; BLIP</h3>
+            <p class="text-sm font-semibold text-br">OpenAI &amp; Salesforce</p>
+            <p class="text-sm text-ch/60">Vision-Language Search &amp; Captioning</p>
           </div>
 
-          <div class="tc bg-white rounded-2xl p-8 text-center space-y-4 transition-all duration-300 cursor-pointer">
-            <div class="w-16 h-16 mx-auto rounded-2xl bg-br/10 flex items-center justify-center">
-              <svg class="w-8 h-8 text-br" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <div
+            class="tc bg-white rounded-2xl p-8 h-full flex flex-col items-center justify-center text-center space-y-3 transition-all duration-300">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-br/10 flex items-center justify-center">
+              <svg class="w-7 h-7 text-br" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <ellipse cx="12" cy="5" rx="9" ry="3" />
                 <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
                 <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
               </svg>
             </div>
-            <h3 class="text-2xl font-bold text-ch">FAISS</h3>
-            <p class="text-sm font-semibold text-br">Meta AI</p>
-            <p class="text-sm text-ch/50">Vector Similarity Search</p>
+            <h3 class="text-xl font-bold text-ch">FAISS &amp; SQLite</h3>
+            <p class="text-sm font-semibold text-br">Meta AI + FTS5</p>
+            <p class="text-sm text-ch/60">Vector &amp; Full-Text Indexing</p>
           </div>
 
-          <div class="tc bg-white rounded-2xl p-8 text-center space-y-4 transition-all duration-300 cursor-pointer">
-            <div class="w-16 h-16 mx-auto rounded-2xl bg-br/10 flex items-center justify-center">
-              <svg class="w-8 h-8 text-br" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <div
+            class="tc bg-white rounded-2xl p-8 h-full flex flex-col items-center justify-center text-center space-y-3 transition-all duration-300">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-br/10 flex items-center justify-center">
+              <svg class="w-7 h-7 text-br" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z" />
                 <path d="M17.5 14v3.5H14" />
                 <path d="M14 21h3.5V17.5H21" />
               </svg>
             </div>
-            <h3 class="text-2xl font-bold text-ch">RAG</h3>
-            <p class="text-sm font-semibold text-br">LangChain</p>
-            <p class="text-sm text-ch/50">Retrieval Augmented Generation</p>
+            <h3 class="text-xl font-bold text-ch">InsightFace &amp; Whisper</h3>
+            <p class="text-sm font-semibold text-br">ONNX + Ollama</p>
+            <p class="text-sm text-ch/60">Local Face, Voice &amp; Memory Assistant</p>
           </div>
 
         </div>
@@ -500,12 +536,13 @@
 
     // FAQ Accordion
     const faqs = [
-      { q: "Is DeepSearch AI really 100% offline?", a: "Yes. All processing via CLIP and FAISS happens locally on your machine. No data ever leaves your device." },
-      { q: "Does it support external hard drives?", a: "Absolutely. You can index any local or connected folder for instant semantic searching." },
-      { q: "What file types does it support?", a: "All major image formats (JPG, PNG, HEIC, HEIF, WEBP, BMP, GIF) with PDF and document support coming soon." },
-      { q: "How fast is the indexing?", a: "FAISS-powered vector indexing processes thousands of images in under a minute with GPU acceleration." },
-      { q: "Does it work on Mac and Windows?", a: "Yes! Native builds for macOS (Apple Silicon & Intel) and Windows (x64). Linux coming soon." },
-      { q: "Is it free?", a: "Completely free and open source under the MIT license. No subscriptions, no hidden fees." },
+      { q: "Is DeepSearch AI free and 100% offline?", a: "Yes. It is free, open source (MIT), and runs entirely on your device using local AI models—no cloud uploads or subscriptions." },
+      { q: "What file types and drives are supported?", a: "Supports JPG, PNG, HEIC, HEIF, and WEBP across any local folder or external hard drive, with built-in OCR for screenshots, receipts, and documents." },
+      { q: "How fast is indexing and does it repeat?", a: "Batched FAISS indexing (configurable batch sizes 4–64) saves a persistent .deepsearch/ folder inside your photo directory so re-opening is instant." },
+      { q: "Can I search by face, voice, sketch, or date?", a: "Yes. Use InsightFace people clustering, offline faster-whisper voice search, the Sketch-to-Search doodle pad, or natural-language time-travel queries like 'receipts from last Tuesday'." },
+      { q: "How do Image Description and Memory Assistant work?", a: "DeepSearch AI uses local BLIP models for offline image captioning and visual Q&A, plus local Ollama (llama3.2) for conversational Memory Assistant chat." },
+      { q: "How do I use the Spotlight quick launcher?", a: "Press Cmd+Shift+Space (macOS) or Ctrl+Shift+Space (Windows) from any app to search your photos and copy a match straight to your clipboard." },
+      { q: "Can I switch AI models and run on Mac or Windows?", a: "Yes. Switch between CLIP ViT-B/32, ViT-L/14, RN50, and optional SigLIP on both macOS (Apple Silicon MPS & Intel) and Windows." },
     ];
     const list = document.getElementById("faq-list");
     let openIdx = 0;
@@ -553,17 +590,30 @@
 
     renderFAQ();
 
-    // Scroll-triggered animations
+    // Subtle scroll-triggered fade without hiding elements permanently
     const obs = new IntersectionObserver((entries) => {
-      entries.forEach(e => { if (e.isIntersecting) { e.target.style.animationPlayState = 'running'; obs.unobserve(e.target) } });
-    }, { threshold: 0.1 });
-    document.querySelectorAll('.anim').forEach(el => { el.style.animationPlayState = 'paused'; obs.observe(el) });
+      entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.style.animationPlayState = 'running';
+          obs.unobserve(e.target);
+        }
+      });
+    }, { threshold: 0.05 });
+    document.querySelectorAll('.anim').forEach(el => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight) {
+        el.style.animationPlayState = 'running';
+      } else {
+        el.style.animationPlayState = 'paused';
+        obs.observe(el);
+      }
+    });
 
     // iOS Low Power Mode / Autoplay Fallback: Try playing videos on first interaction
     document.body.addEventListener('touchstart', () => {
       document.querySelectorAll('video').forEach(v => {
         if (v.paused) {
-          v.play().catch(() => {});
+          v.play().catch(() => { });
         }
       });
     }, { once: true });
