@@ -29,6 +29,20 @@ import sqlite3
 import platform
 import multiprocessing
 
+from ui.spotlight_launcher import SpotlightLauncher, SearchResult as SpotlightResult
+from ui.doodle_pad import DoodlePadPanel
+from core.time_travel_search import parse_time_travel_query
+from core.models_manager import (
+    EMBEDDING_MODELS,
+    ModelManager,
+    get_model_cache_status,
+    read_index_model_meta,
+)
+from core.indexer import BATCH_SIZE_PRESETS, build_index_batched
+from features.face_engine import FaceEngine
+from features.voice_search import VoiceSearchEngine
+from features.image_describer import ImageDescriber
+
 
 def resource_path(relative_path):
     """Get absolute path for resources."""
@@ -131,6 +145,17 @@ class ImageSearchApp:
         self.image_folder_path = ""
         
         # --- AI ---
+        self.selected_model_name = self.settings.get("model_name", MODEL_NAME)
+        if self.selected_model_name not in EMBEDDING_MODELS:
+            self.selected_model_name = MODEL_NAME
+        self.batch_size = int(self.settings.get("batch_size", 32))
+        self.model_manager = ModelManager(DEVICE)
+        self.voice_engine = VoiceSearchEngine()
+        self.describer = ImageDescriber(
+            db_path=os.path.join(os.path.abspath("."), "descriptions.db")
+        )
+        self.face_engine = None
+        self.faces_window = None
         self.model = None
         self.preprocess = None
         self.faiss_index = None
@@ -185,7 +210,12 @@ class ImageSearchApp:
         
         # Build the main GUI layout
         self._build_ui()
-        
+
+        # Spotlight-style global hotkey launcher
+        self.sketch_window = None
+        self.spotlight = SpotlightLauncher(self.root, search_fn=self._spotlight_search)
+        self.spotlight.start()
+
         # Non-blocking AI init
         threading.Thread(target=self._initialize_ai, daemon=True).start()
 
@@ -242,67 +272,76 @@ class ImageSearchApp:
         self._save_settings()
 
     def _initialize_ai(self):
-        """Load AI model."""
+        """Load AI model lazily via ModelManager."""
         try:
-            self.status_text.set("1. Loading AI MODEL ...")
-            self.model, self.preprocess = clip.load(MODEL_NAME, device=DEVICE)
-            self.status_text.set("2. Model Loaded. Checking Library...")
-            
-            # --- Check/Index photos ---
+            self.root.after(0, lambda: self.status_text.set(f"1. Loading {self.selected_model_name}..."))
+            self.model, self.preprocess, _dim = self.model_manager.load_model(self.selected_model_name)
+            self.root.after(0, lambda: self.status_text.set("2. Model Loaded. Checking Library..."))
+
             if self.image_folder_path and os.path.isdir(self.image_folder_path):
                 self._check_and_index_photos()
             else:
-                self.status_text.set("Ready. Use 'Select Folder' to configure your photos.")
-                
+                self.root.after(0, lambda: self.status_text.set("Ready. Use 'Select Folder' to configure your photos."))
         except Exception as e:
-            self.status_text.set(f"FATAL ERROR: Initialization failed. Check dependencies. {e}")
-            messagebox.showerror("Fatal Error", str(e))
+            err_msg = str(e)
+            self.root.after(0, lambda: self.status_text.set(f"FATAL ERROR: Initialization failed. {err_msg}"))
+            self.root.after(0, lambda: messagebox.showerror("Fatal Error", err_msg))
 
     def _update_progress(self, current, total, message):
-        """Update UI progress."""
-        progress = current / total
-        self.progress_bar.set(progress)
+        """Thread-safe UI progress update."""
+        progress = current / max(1, total)
         percent = int(progress * 100)
-        self.status_label.configure(text=f"Indexing: {percent}%")
-        self.root.update_idletasks() # Force UI refresh
+        def _apply():
+            try:
+                self.progress_bar.set(progress)
+                self.status_label.configure(text=f"{percent}% | {message}"[:34])
+            except Exception:
+                pass
+        self.root.after(0, _apply)
 
-    def _check_and_index_photos(self):
-        """Check files and update index."""
-        if not self.image_folder_path or not self.model: return
+    def _check_and_index_photos(self, force_reindex=False):
+        """Check files and update index using configurable batch_size and model-aware checks."""
+        if not self.image_folder_path or not self.model:
+            return
 
-        # 1. Get file count in user folder
         try:
-            image_files = [f for f in os.listdir(self.image_folder_path) if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".heic"))]
+            image_files = [
+                f for f in os.listdir(self.image_folder_path)
+                if not f.startswith("._") and f.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".heic"))
+            ]
             current_file_count = len(image_files)
         except FileNotFoundError:
-            self.status_text.set("Error: Photo folder not found. Please re-select.")
+            self.root.after(0, lambda: self.status_text.set("Error: Photo folder not found. Please re-select."))
             return
-            
-        # 2. Load existing info
+
         indexed_count = 0
+        dim_mismatch = False
         try:
-            _, index_file, _, _, _ = get_catalog_paths(self.image_folder_path)
+            catalog_dir, index_file, _, _, _ = get_catalog_paths(self.image_folder_path)
             temp_index = faiss.read_index(index_file)
             indexed_count = temp_index.ntotal
+            meta = read_index_model_meta(catalog_dir)
+            if temp_index.d != self.model_manager.dimension or (meta and meta.get("model_name") != self.selected_model_name):
+                dim_mismatch = True
         except Exception:
-            pass 
+            pass
 
         if current_file_count == 0:
-            self.status_text.set("Ready. No images found in selected folder.")
-        elif current_file_count > indexed_count:
-            self.status_text.set(f"3. Found {current_file_count - indexed_count} new images. Auto-indexing...")
-            
-            # --- Rebuild Index ---
+            self.root.after(0, lambda: self.status_text.set("Ready. No images found in selected folder."))
+        elif force_reindex or dim_mismatch or current_file_count > indexed_count:
+            reason = "Model changed, re-indexing..." if dim_mismatch else f"Indexing {current_file_count} images (bs={self.batch_size})..."
+            self.root.after(0, lambda: self.status_text.set(reason))
             try:
-                # Progress callback
-                final_count = build_index(
-                    self.image_folder_path, 
-                    self.model, 
-                    self.preprocess, 
+                final_count = build_index_batched(
+                    self.image_folder_path,
+                    self.model,
+                    self.preprocess,
                     DEVICE,
-                    progress_callback=self._update_progress
+                    batch_size=self.batch_size,
+                    model_name=self.selected_model_name,
+                    progress_callback=self._update_progress,
                 )
-                self.status_text.set(f"4. Indexing complete. {final_count} images indexed.")
+                self.root.after(0, lambda: self.status_text.set(f"Indexed {final_count} images ({self.selected_model_name})."))
                 
                 # Reload keywords and refresh UI
                 self.SUGGESTION_KEYWORDS = self._load_keywords()
@@ -316,29 +355,30 @@ class ImageSearchApp:
         self._load_search_index()
         self.status_text.set(f"Ready. {self.faiss_index.ntotal if self.faiss_index else 0} images searchable.")
     def _load_search_index(self):
-        """Load FAISS index."""
+        """Load FAISS index with model-aware dimension & metadata check."""
         try:
-            _, index_file, mapping_file, _, _ = get_catalog_paths(self.image_folder_path)
+            catalog_dir, index_file, mapping_file, _, _ = get_catalog_paths(self.image_folder_path)
             self.faiss_index = faiss.read_index(index_file)
-            
-            # --- Dimension Check ---
-            # ViT-B/32 has 512, ViT-L/14 has 768.
-            expected_dim = 512 
-            if MODEL_NAME == "ViT-L/14": expected_dim = 768
-            
-            if self.faiss_index.d != expected_dim:
-                print(f"Dimension Mismatch! Index: {self.faiss_index.d}, Model: {expected_dim}. Re-indexing required.")
+
+            expected_dim = self.model_manager.dimension
+            meta = read_index_model_meta(catalog_dir)
+            if self.faiss_index.d != expected_dim or (meta and meta.get("model_name") != self.selected_model_name):
+                print(
+                    f"Model/Dimension mismatch! Index dim={self.faiss_index.d}, "
+                    f"Active={self.selected_model_name} ({expected_dim}). Re-indexing required."
+                )
                 self.faiss_index = None
                 self.filenames = []
-                self.status_text.set("Model Changed. Please CLICK 'Re-Index' to update.")
+                self.root.after(
+                    0,
+                    lambda: self.status_text.set("Model mismatch. Click 'Re-Index' to rebuild."),
+                )
                 return
 
             with open(mapping_file, "rb") as f:
                 self.filenames = pickle.load(f)
-                
-            # --- Generate Dynamic Tags ---
+
             threading.Thread(target=self.generate_dynamic_tags, daemon=True).start()
-            
         except Exception as e:
             print(f"Error loading index: {e}")
             self.faiss_index = None
@@ -577,6 +617,67 @@ class ImageSearchApp:
                                         fg_color="transparent", text_color=self.colors["text"],
                                         hover_color=self.colors["active_bg"], command=self._show_assistant_view)
         self.assistant_btn.pack(fill="x", padx=15, pady=(0, 5))
+
+        self.faces_btn = ctk.CTkButton(self.sidebar, text="  People & Faces",
+                                        anchor="w", font=("Inter", 13, "bold"),
+                                        height=38, corner_radius=8,
+                                        fg_color="transparent", text_color=self.colors["text"],
+                                        hover_color=self.colors["active_bg"], command=self._open_faces_window)
+        self.faces_btn.pack(fill="x", padx=15, pady=(0, 5))
+
+        # Model & Batch Size Controls
+        model_box = ctk.CTkFrame(self.sidebar, fg_color="#F8F9FA", corner_radius=8)
+        model_box.pack(fill="x", padx=15, pady=(6, 4))
+
+        ctk.CTkLabel(model_box, text="Embedding Model", font=("Inter", 11, "bold"), text_color=self.colors["text"]).pack(anchor="w", padx=8, pady=(6, 2))
+        self.model_dropdown = ctk.CTkOptionMenu(
+            model_box,
+            values=list(EMBEDDING_MODELS.keys()),
+            command=self._on_model_dropdown_change,
+            font=("Inter", 11),
+            height=28,
+            fg_color="#FFFFFF",
+            text_color=self.colors["text"],
+            button_color="#E5E7EB",
+        )
+        self.model_dropdown.set(self.selected_model_name)
+        self.model_dropdown.pack(fill="x", padx=8, pady=2)
+
+        self.model_status_lbl = ctk.CTkLabel(
+            model_box,
+            text=get_model_cache_status(self.selected_model_name),
+            font=("Inter", 10),
+            text_color=self.colors["subtext"],
+        )
+        self.model_status_lbl.pack(anchor="w", padx=8)
+
+        batch_row = ctk.CTkFrame(model_box, fg_color="transparent")
+        batch_row.pack(fill="x", padx=8, pady=(4, 6))
+        ctk.CTkLabel(batch_row, text="Batch:", font=("Inter", 11), text_color=self.colors["subtext"]).pack(side="left")
+        self.batch_dropdown = ctk.CTkOptionMenu(
+            batch_row,
+            values=[str(b) for b in BATCH_SIZE_PRESETS],
+            command=self._on_batch_size_change,
+            width=62,
+            height=24,
+            font=("Inter", 11),
+            fg_color="#FFFFFF",
+            text_color=self.colors["text"],
+            button_color="#E5E7EB",
+        )
+        self.batch_dropdown.set(str(self.batch_size))
+        self.batch_dropdown.pack(side="left", padx=(4, 4))
+
+        ctk.CTkButton(
+            batch_row,
+            text="Switch",
+            width=54,
+            height=24,
+            font=("Inter", 11, "bold"),
+            fg_color=self.colors["text"],
+            text_color="#FFFFFF",
+            command=self._switch_model_thread,
+        ).pack(side="right")
 
         recent_folders = self.get_recent_folders()
         dropdown_vals = recent_folders if recent_folders else ["No recent folders"]
@@ -1008,6 +1109,13 @@ CRITICAL RULES:
         except Exception: pass
 
         # New Buttons
+        self.voice_btn = ctk.CTkButton(search_row, text="🎤", width=45,
+                                       fg_color="#FFFFFF", text_color=self.colors["text"],
+                                       hover_color="#FEE2E2", height=45, corner_radius=10,
+                                       border_width=1, border_color=self.colors["border"],
+                                       font=("Inter", 16), command=self._start_voice_search)
+        self.voice_btn.pack(side="left", padx=(0, 8))
+
         self.search_btn = ctk.CTkButton(search_row, text="Search", width=80,
                                          fg_color=self.colors["text"], text_color="#FFFFFF",
                                          hover_color="#374151", height=45, corner_radius=10,
@@ -1019,7 +1127,14 @@ CRITICAL RULES:
                                                hover_color="#F3F4F6", height=45, corner_radius=10,
                                                border_width=1, border_color=self.colors["border"],
                                                font=("Inter", 13, "bold"), command=self._select_image_query)
-        self.image_search_btn.pack(side="left", padx=(0, 20))
+        self.image_search_btn.pack(side="left", padx=(0, 10))
+
+        self.sketch_search_btn = ctk.CTkButton(search_row, text="Sketch", width=80,
+                                                fg_color="#FFFFFF", text_color=self.colors["text"],
+                                                hover_color="#F3F4F6", height=45, corner_radius=10,
+                                                border_width=1, border_color=self.colors["border"],
+                                                font=("Inter", 13, "bold"), command=self._open_doodle_pad)
+        self.sketch_search_btn.pack(side="left", padx=(0, 20))
 
         # Action Buttons
         self.change_folder_btn = ctk.CTkButton(search_row, text="Change Folder", width=120,
@@ -1300,7 +1415,7 @@ CRITICAL RULES:
             print(f"Error generating context tags: {e}")
         
     def reindex_thread(self):
-        threading.Thread(target=self._check_and_index_photos, daemon=True).start()
+        threading.Thread(target=lambda: self._check_and_index_photos(force_reindex=True), daemon=True).start()
 
     def expand_query(self, user_query):
         """
@@ -1352,63 +1467,174 @@ CRITICAL RULES:
             
         return query # Return as-is if it's already a descriptive sentence
 
-    def _run_search(self):
-        text_query = self.search_text_var.get()
-        
-        if not self.faiss_index:
-            self.status_text.set("Error: Index not loaded.")
+    def _encode_pil_image(self, pil_img):
+        """Encode a PIL.Image using CLIP's image encoder and return an L2-normalized float32 vector."""
+        if not self.model or not self.preprocess:
+            return np.zeros((1, 512), dtype="float32")
+        image_input = self.preprocess(pil_img.convert("RGB")).unsqueeze(0).to(DEVICE)
+        with torch.no_grad():
+            feat = self.model.encode_image(image_input)
+            feat = feat / feat.norm(dim=-1, keepdim=True)
+        return feat.cpu().numpy().astype("float32")
+
+    def _search_by_vector(self, query_vector_np, top_k=K_MATCHES):
+        """Search the loaded FAISS index with a float32 query vector."""
+        if not self.faiss_index or not self.filenames:
+            return []
+        k = min(top_k, self.faiss_index.ntotal)
+        if k <= 0:
+            return []
+        D, I = self.faiss_index.search(query_vector_np, k=k)
+        results = []
+        for dist, idx in zip(D[0], I[0]):
+            if idx == -1:
+                continue
+            match_percentage = (1 - (float(dist) / 2.5)) * 100
+            if match_percentage < 5.0:
+                continue
+            results.append((self.filenames[idx], match_percentage))
+        return results
+
+    def _open_doodle_pad(self):
+        """Open or focus the Sketch-to-Search Doodle Pad window."""
+        if self.sketch_window is not None and self.sketch_window.winfo_exists():
+            self.sketch_window.lift()
+            self.sketch_window.focus_force()
             return
 
-        if not text_query: return
+        win = tk.Toplevel(self.root)
+        win.title("DeepSearch AI - Sketch-to-Search")
+        win.configure(bg="#F8F9FA")
+        win.resizable(False, False)
 
-        self.status_text.set(f"Searching...")
-        
-        # --- Get Query Vector ---
-        # Extract query vector exclusively for TEXT in this function
-        query_vector = None
-        if text_query:
-            try:
-                expanded_query = self.expand_query(text_query)
-                search_term = expanded_query if expanded_query else text_query
-            except Exception:
-                search_term = text_query
+        def on_sketch_results(results):
+            self._display_results(results, None)
 
-            text_token = clip.tokenize([search_term]).to(DEVICE)
-            with torch.no_grad():
-                query_vector = self.model.encode_text(text_token)
+        pad = DoodlePadPanel(
+            win,
+            encode_image_fn=self._encode_pil_image,
+            search_vector_fn=self._search_by_vector,
+            on_results_fn=on_sketch_results,
+            top_k=K_MATCHES,
+        )
+        pad.pack(padx=12, pady=12)
+        self.sketch_window = win
+
+    def _spotlight_search(self, query: str, top_k: int = 6):
+        """Search hook for SpotlightLauncher."""
+        if not self.faiss_index or not self.model or not self.image_folder_path:
+            return []
+        results = self._execute_text_search(query, top_k=top_k)
+        return [
+            SpotlightResult(file_path=os.path.join(self.image_folder_path, fname), score=score)
+            for fname, score in results
+        ]
+
+    def _get_file_timestamp(self, filename: str) -> float:
+        """Return file modification timestamp for time-travel filtering."""
+        try:
+            return os.path.getmtime(os.path.join(self.image_folder_path, filename))
+        except Exception:
+            return 0.0
+
+    def _execute_text_search(self, text_query: str, top_k: int = K_MATCHES):
+        """Core text + time-travel + OCR + FAISS search returning [(filename, score), ...]."""
+        parsed = parse_time_travel_query(text_query)
+        date_range = parsed.date_range
+        visual_query = parsed.visual_query
+
+        # Pure date query (e.g., "yesterday", "from May 2025")
+        if date_range is not None and not visual_query:
+            start_ts, end_ts = date_range
+            matched = [
+                (fname, self._get_file_timestamp(fname))
+                for fname in self.filenames
+            ]
+            in_range = [(fname, ts) for fname, ts in matched if start_ts <= ts <= end_ts]
+            in_range.sort(key=lambda x: x[1], reverse=True)
+            return [(fname, 100.0) for fname, _ts in in_range[:top_k]]
+
+        search_base = visual_query if visual_query else text_query
+        try:
+            expanded_query = self.expand_query(search_base)
+            search_term = expanded_query if expanded_query else search_base
+        except Exception:
+            search_term = search_base
+
+        text_token = clip.tokenize([search_term]).to(DEVICE)
+        with torch.no_grad():
+            query_vector = self.model.encode_text(text_token)
 
         query_vector = query_vector / query_vector.norm(dim=-1, keepdim=True)
-        query_vector_np = query_vector.cpu().numpy().astype('float32')
+        query_vector_np = query_vector.cpu().numpy().astype("float32")
 
         # --- OCR Search ---
         ocr_matches = {}
-        if text_query and self.image_folder_path:
-             try:
+        if search_base and self.image_folder_path:
+            try:
                 _, _, _, _, ocr_db_file = get_catalog_paths(self.image_folder_path)
                 if os.path.exists(ocr_db_file):
                     conn = sqlite3.connect(ocr_db_file)
                     c = conn.cursor()
-                    c.execute("SELECT filename FROM ocr_data WHERE text_content MATCH ?", (f"{text_query}",))
-                    for row in c.fetchall(): ocr_matches[row[0]] = 100.0
+                    c.execute("SELECT filename FROM ocr_data WHERE text_content MATCH ?", (f"{search_base}",))
+                    for row in c.fetchall():
+                        ocr_matches[row[0]] = 100.0
                     conn.close()
-             except: pass
+            except Exception:
+                pass
 
-        # --- FAISS Search ---
-        D, I = self.faiss_index.search(query_vector_np, k=K_MATCHES)
-        
+        # --- FAISS Search (oversample when date filter is active) ---
+        fetch_k = min(self.faiss_index.ntotal, max(top_k * 10, 120)) if date_range else min(self.faiss_index.ntotal, top_k)
+        if fetch_k <= 0:
+            return []
+        D, I = self.faiss_index.search(query_vector_np, k=fetch_k)
+
         final_scores = ocr_matches.copy()
         for i in range(len(I[0])):
             idx = I[0][i]
-            score = float(D[0][i]) 
-            match_percentage = (1 - (score / 2.5)) * 100 # Adjusted scaling
-            
-            if match_percentage < 5.0: continue
-            
+            if idx == -1:
+                continue
+            score = float(D[0][i])
+            match_percentage = (1 - (score / 2.5)) * 100
+            if match_percentage < 5.0:
+                continue
             filename = self.filenames[idx]
             if filename not in final_scores:
                 final_scores[filename] = match_percentage
 
-        sorted_results = sorted(final_scores.items(), key=lambda x: x[1], reverse=True)[:K_MATCHES]
+        if date_range is not None:
+            start_ts, end_ts = date_range
+            final_scores = {
+                fname: sc
+                for fname, sc in final_scores.items()
+                if start_ts <= self._get_file_timestamp(fname) <= end_ts
+            }
+
+        return sorted(final_scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
+
+    def _run_search(self):
+        text_query = self.search_text_var.get()
+
+        if not self.faiss_index:
+            self.status_text.set("Error: Index not loaded.")
+            return
+
+        if not text_query:
+            return
+
+        self.status_text.set("Searching...")
+        parsed = parse_time_travel_query(text_query)
+        sorted_results = self._execute_text_search(text_query, top_k=K_MATCHES)
+
+        if not sorted_results and parsed.date_range is not None:
+            self.status_text.set(
+                f"No photos found for '{parsed.matched_phrase}'. Try removing the date filter."
+            )
+        elif parsed.date_range is not None:
+            self.status_text.set(f"Filtered by '{parsed.matched_phrase}' ({len(sorted_results)} matches)")
+        else:
+            self.status_text.set(f"Found {len(sorted_results)} matches")
+
         self.root.after(0, lambda: self._display_results(sorted_results, None))
 
     # --- Results Rendering (Populate Grid) ---
@@ -1518,10 +1744,24 @@ CRITICAL RULES:
         info_row = ctk.CTkFrame(card, fg_color="transparent")
         info_row.pack(fill="x", padx=12, pady=(2, 12))
         
-        # Bottom Stats (Match Score)
+        # Bottom Stats (Match Score) + Describe Button
         match_color = self.colors["success"] if not highlight else self.colors["accent"]
         score_label = ctk.CTkLabel(info_row, text=subtitle, font=("Inter", 11, "bold"), text_color=match_color)
         score_label.pack(side="right")
+
+        desc_btn = ctk.CTkButton(
+            info_row,
+            text="Describe",
+            width=64,
+            height=22,
+            corner_radius=6,
+            font=("Inter", 10, "bold"),
+            fg_color="#F3F4F6",
+            text_color=self.colors["text"],
+            hover_color="#E5E7EB",
+            command=lambda p=path: self._open_image_detail(p),
+        )
+        desc_btn.pack(side="left")
         
         # Placeholder for Image (Prevents Jitter)
         img_label = ctk.CTkLabel(card, text="⌛", font=("Inter", 24), text_color=self.colors["subtext"], 
@@ -1562,9 +1802,257 @@ CRITICAL RULES:
                 label.bind("<Button-1>", lambda event, p=path: self.reveal_file_in_os(p))
         except Exception: pass
 
+    # --- Model Selector, Batch Size, Voice Search, Face Search & Image Description ---
+
+    def _on_model_dropdown_change(self, choice):
+        if hasattr(self, "model_status_lbl"):
+            self.model_status_lbl.configure(text=get_model_cache_status(choice))
+
+    def _on_batch_size_change(self, choice):
+        try:
+            self.batch_size = int(choice)
+            self.settings["batch_size"] = self.batch_size
+            self._save_settings()
+            self.status_text.set(f"Batch size set to {self.batch_size}")
+        except Exception:
+            pass
+
+    def _switch_model_thread(self):
+        target_model = self.model_dropdown.get()
+        self.selected_model_name = target_model
+        self.settings["model_name"] = target_model
+        self._save_settings()
+
+        def worker():
+            try:
+                self.root.after(0, lambda: self.status_text.set(f"Switching to {target_model}..."))
+                self.model, self.preprocess, _dim = self.model_manager.load_model(target_model)
+                self.root.after(0, lambda: self.model_status_lbl.configure(text=get_model_cache_status(target_model)))
+                if self.image_folder_path and os.path.isdir(self.image_folder_path):
+                    self._check_and_index_photos()
+                    self.root.after(0, self._load_search_index)
+                else:
+                    self.root.after(0, lambda: self.status_text.set(f"Active model: {target_model}"))
+            except Exception as exc:
+                err = str(exc)
+                self.root.after(0, lambda: self.status_text.set(f"Model switch failed: {err}"))
+                self.root.after(0, lambda: messagebox.showerror("Model Switch Error", err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _start_voice_search(self):
+        err = self.voice_engine.check_dependencies()
+        if err:
+            messagebox.showinfo("Voice Search Setup", err)
+            return
+
+        self.voice_btn.configure(state="disabled", text="...")
+
+        def on_state(state_msg):
+            self.root.after(0, lambda m=state_msg: self.status_text.set(m))
+
+        def worker():
+            try:
+                text = self.voice_engine.listen_and_transcribe(on_state=on_state)
+                def _apply():
+                    self.voice_btn.configure(state="normal", text="🎤")
+                    if text:
+                        self.search_text_var.set(text)
+                        self.status_text.set(f"Heard: '{text}'")
+                        self.search_thread()
+                    else:
+                        self.status_text.set("No speech detected.")
+                self.root.after(0, _apply)
+            except Exception as exc:
+                msg = str(exc)
+                def _err():
+                    self.voice_btn.configure(state="normal", text="🎤")
+                    self.status_text.set("Voice search unavailable")
+                    messagebox.showwarning("Voice Search", msg)
+                self.root.after(0, _err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _open_faces_window(self):
+        if not self.image_folder_path or not os.path.isdir(self.image_folder_path):
+            messagebox.showinfo("Faces", "Select a photo folder first.")
+            return
+
+        if not FaceEngine.is_available():
+            messagebox.showinfo("Face Search Setup", FaceEngine.install_instructions())
+            return
+
+        if self.faces_window is not None and self.faces_window.winfo_exists():
+            self.faces_window.lift()
+            self.faces_window.focus_force()
+            return
+
+        catalog_dir, _, _, _, _ = get_catalog_paths(self.image_folder_path)
+        self.face_engine = FaceEngine(catalog_dir)
+
+        win = tk.Toplevel(self.root)
+        win.title("DeepSearch AI - People & Face Search")
+        win.geometry("640x480")
+        win.configure(bg="#F8F9FA")
+        self.faces_window = win
+
+        top = ctk.CTkFrame(win, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=12)
+
+        status_lbl = ctk.CTkLabel(top, text="Scan photos to group people locally.", font=("Inter", 12), text_color=self.colors["subtext"])
+        status_lbl.pack(side="left")
+
+        list_frame = ctk.CTkScrollableFrame(win, fg_color="#FFFFFF")
+        list_frame.pack(fill="both", expand=True, padx=16, pady=(0, 16))
+
+        def refresh_clusters():
+            for w in list_frame.winfo_children():
+                w.destroy()
+            clusters = self.face_engine.list_clusters()
+            if not clusters:
+                ctk.CTkLabel(list_frame, text="No recurring people found yet. Click 'Scan Faces' or use 'Ref Photo'.", text_color=self.colors["subtext"]).pack(pady=30)
+                return
+            for cl in clusters:
+                row = ctk.CTkFrame(list_frame, fg_color="#F3F4F6", corner_radius=8)
+                row.pack(fill="x", padx=8, pady=4)
+
+                if cl.sample_thumb_path and os.path.exists(cl.sample_thumb_path):
+                    try:
+                        with Image.open(cl.sample_thumb_path) as f_img:
+                            face_thumb = ctk.CTkImage(light_image=ImageOps.fit(f_img.convert("RGB"), (40, 40)), size=(40, 40))
+                        thumb_lbl = ctk.CTkLabel(row, image=face_thumb, text="")
+                        thumb_lbl.image = face_thumb
+                        thumb_lbl.pack(side="left", padx=(10, 4), pady=6)
+                    except Exception:
+                        pass
+
+                ctk.CTkLabel(row, text=f"{cl.label} ({cl.face_count} photos)", font=("Inter", 13, "bold"), text_color=self.colors["text"]).pack(side="left", padx=8, pady=8)
+
+                def _view_cluster(cid=cl.cluster_id, lbl=cl.label):
+                    res = self.face_engine.get_images_for_cluster(cid)
+                    self.status_text.set(f"Showing {len(res)} photos of {lbl}")
+                    self._display_results(res, None)
+
+                def _rename_cluster(cid=cl.cluster_id, old_lbl=cl.label):
+                    dialog = ctk.CTkInputDialog(text=f"Rename '{old_lbl}' to:", title="Rename Person")
+                    new_name = dialog.get_input()
+                    if new_name and new_name.strip():
+                        self.face_engine.rename_cluster(cid, new_name.strip())
+                        refresh_clusters()
+
+                ctk.CTkButton(row, text="View Photos", width=90, command=_view_cluster).pack(side="right", padx=6, pady=6)
+                ctk.CTkButton(row, text="Rename", width=70, fg_color="#E5E7EB", text_color=self.colors["text"], command=_rename_cluster).pack(side="right", padx=4, pady=6)
+
+        def scan_worker():
+            self.root.after(0, lambda: status_lbl.configure(text="Scanning faces..."))
+            count = self.face_engine.scan_folder(
+                self.image_folder_path,
+                self.filenames,
+                progress_callback=lambda c, t, m: self.root.after(0, lambda: status_lbl.configure(text=f"{c}/{t} {m}"[:48])),
+            )
+            self.root.after(0, lambda: status_lbl.configure(text=f"Indexed {count} faces."))
+            self.root.after(0, refresh_clusters)
+
+        def ref_photo_search():
+            ref_path = filedialog.askopenfilename(filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.heic")])
+            if not ref_path:
+                return
+            res = self.face_engine.search_by_reference_image(ref_path)
+            self.status_text.set(f"Face match: {len(res)} photos")
+            self._display_results(res, ref_path)
+
+        ctk.CTkButton(top, text="Ref Photo", width=85, command=ref_photo_search).pack(side="right", padx=4)
+        ctk.CTkButton(top, text="Scan Faces", width=95, fg_color=self.colors["accent"], command=lambda: threading.Thread(target=scan_worker, daemon=True).start()).pack(side="right", padx=4)
+
+        refresh_clusters()
+
+    def _get_ocr_text_for_file(self, filename):
+        if not self.image_folder_path:
+            return ""
+        try:
+            _, _, _, _, ocr_db_file = get_catalog_paths(self.image_folder_path)
+            if os.path.exists(ocr_db_file):
+                conn = sqlite3.connect(ocr_db_file)
+                row = conn.execute("SELECT text_content FROM ocr_data WHERE filename = ?", (filename,)).fetchone()
+                conn.close()
+                return row[0] if row else ""
+        except Exception:
+            pass
+        return ""
+
+    def _open_image_detail(self, image_path):
+        """Open Image Detail & Local Description / Visual Q&A window."""
+        win = tk.Toplevel(self.root)
+        win.title(f"DeepSearch AI - {os.path.basename(image_path)}")
+        win.geometry("620x600")
+        win.configure(bg="#F8F9FA")
+
+        try:
+            with Image.open(image_path) as raw:
+                preview = ImageOps.contain(raw.convert("RGB"), (560, 260))
+            ctk_img = ctk.CTkImage(light_image=preview, size=preview.size)
+            img_lbl = ctk.CTkLabel(win, image=ctk_img, text="")
+            img_lbl.image = ctk_img
+            img_lbl.pack(pady=(12, 8))
+        except Exception:
+            ctk.CTkLabel(win, text="[Preview unavailable]").pack(pady=12)
+
+        btn_row = ctk.CTkFrame(win, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=4)
+
+        desc_box = ctk.CTkTextbox(win, height=140, font=("Inter", 12))
+        desc_box.pack(fill="both", expand=True, padx=16, pady=8)
+
+        ocr_text = self._get_ocr_text_for_file(os.path.basename(image_path))
+
+        def run_describe():
+            desc_box.delete("1.0", "end")
+            desc_box.insert("1.0", "Generating local description...")
+            def _worker():
+                text = self.describer.describe(image_path, ocr_text=ocr_text)
+                def _done():
+                    if desc_box.winfo_exists():
+                        desc_box.delete("1.0", "end")
+                        desc_box.insert("1.0", text)
+                self.root.after(0, _done)
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def copy_desc():
+            txt = desc_box.get("1.0", "end").strip()
+            if txt:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(txt)
+
+        ctk.CTkButton(btn_row, text="Describe Image", command=run_describe).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(btn_row, text="Copy Description", fg_color="#E5E7EB", text_color=self.colors["text"], command=copy_desc).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(btn_row, text="Reveal in Folder", fg_color="#E5E7EB", text_color=self.colors["text"], command=lambda: self.reveal_file_in_os(image_path)).pack(side="right")
+
+        qa_row = ctk.CTkFrame(win, fg_color="transparent")
+        qa_row.pack(fill="x", padx=16, pady=(0, 14))
+        q_entry = ctk.CTkEntry(qa_row, placeholder_text="Ask a follow-up question (e.g., What text is visible?)")
+        q_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        def ask_followup():
+            q = q_entry.get().strip()
+            if not q:
+                return
+            desc_box.insert("end", f"\n\nQ: {q}\nThinking...")
+            def _worker():
+                ans = self.describer.ask_question(image_path, q, ocr_text=ocr_text)
+                def _done():
+                    if desc_box.winfo_exists():
+                        desc_box.insert("end", f"\nA: {ans}\n")
+                self.root.after(0, _done)
+            threading.Thread(target=_worker, daemon=True).start()
+
+        ctk.CTkButton(qa_row, text="Ask", width=70, command=ask_followup).pack(side="right")
+        run_describe()
+
     def _on_closing(self):
         """Exit cleanup."""
         try:
+            if hasattr(self, "spotlight") and self.spotlight is not None:
+                self.spotlight.stop()
             # Reset folder path on exit
             self.image_folder_path = ""
             self._save_settings()

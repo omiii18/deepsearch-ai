@@ -10,3 +10,5 @@ pytesseract # Python-tesseract is an optical character recognition (OCR) tool fo
 tqdm # Progress bar library for Python
 tkinterdnd2 # Drag and drop support for Tkinter
 customtkinter # Modern UI library for Tkinter
+pynput # Global hotkey listener for Spotlight launcher
+dateparser # Natural-language date/time parsing for time-travel queries
