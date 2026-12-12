@@ -18,7 +18,16 @@
 *   **100% Local & Private**: Runs entirely on your machine. No data is ever sent to the cloud. Optimized for both **Windows** and **macOS** (Apple Silicon compatible).
 *   **Modern Desktop GUI**: A sleek, premium light-themed interface built with **CustomTkinter**, featuring glassmorphism elements and responsive result grids.
 *   **Broad Format Support**: Supports standard formats (JPG, PNG, WEBP) and **HEIC** (Apple High Efficiency Image Container).
-*   **Auto-Indexing**: Automatically detects new images in your selected folder and updates the FAISS index with a real-time progress bar.
+*   **Model Choosing & Model-Aware Indexing**: Switch between `ViT-B/32`, `ViT-L/14`, `RN50`, and optional `SigLIP-B/16` with lazy loading and automatic dimension/metadata checks.
+*   **Configurable Batch Size**: Tune indexing throughput (`4`, `8`, `16`, `32`, `64`) with bad-file isolation and automatic OOM chunk-halving fallback.
+*   **Natural-Language Time-Travel Queries**: Combine visual descriptions with dates (e.g., *"receipts from last Tuesday"*, *"beach photos from May 2025"*).
+*   **Sketch-to-Search Doodle Pad**: Draw rough shapes and colors on a canvas to search for visually similar photos via CLIP.
+*   **Spotlight-Style Global Hotkey Launcher**: Press `Cmd+Shift+Space` (macOS) or `Ctrl+Shift+Space` (Windows) from anywhere to search and copy images directly to your clipboard.
+*   **Local Face Search & People Clustering**: Detect faces locally with InsightFace/ONNXRuntime, group recurring people, rename person labels, or search by a reference photo.
+*   **Offline Voice Search**: Click `🎤` to speak a query using `sounddevice` + `faster-whisper` (`int8` local CPU).
+*   **Local Image Description & Visual Q&A**: Generate and cache image captions locally with BLIP (`transformers`) or Ollama Vision (`llava`), plus follow-up Q&A.
+*   **Memory Assistant (Local LLM)**: Chat with your photo library using local **Ollama** (`llama3.2`) with RAG context.
+*   **Persistent `.deepsearch/` Index**: Stores FAISS vectors, thumbnails, OCR FTS5 database, and face clusters inside your photo folder so re-opening is instant.
 
 ---
 
@@ -106,10 +115,17 @@ source .venv/bin/activate  # macOS/Linux
 
 ### 4. Install Dependencies
 ```bash
-pip install torch torchvision torchaudio faiss-cpu numpy Pillow pillow-heif pytesseract tqdm git+https://github.com/openai/CLIP.git
+pip install -r requirements.txt
 ```
 
-*(Note: `pillow-heif` is required for HEIC support)*
+*(Optional for Memory Assistant)*: Install [Ollama](https://ollama.com) and pull `llama3.2`:
+```bash
+ollama pull llama3.2
+ollama serve
+```
+
+> [!NOTE]
+> **macOS Permissions**: To use **Voice Search** (`🎤`) or the **Spotlight Global Hotkey** (`Cmd+Shift+Space`), grant **Microphone**, **Accessibility**, and **Input Monitoring** permissions to your terminal/IDE/app in **System Settings → Privacy & Security**.
 
 ---
 
@@ -139,10 +155,20 @@ The first time you run the app, stick to the GUI flow:
 
 ## 🗄️ Project Structure
 
-*   `image_search_app.py`: GUI application entry point.
-*   `index.py`: Core logic for CLIP embedding generation and FAISS indexing.
-*   `embeddings/`: Stores the vector index (`faiss.index`), file mapping (`mapping.pkl`), and OCR data (`ocr.db`).
-*   `.cache/`: Stores generated thumbnails for fast loading.
+*   `image_search_app.py`: Main CustomTkinter GUI application entry point.
+*   `index.py`: Legacy/CLI CLIP + OCR indexing helpers.
+*   `core/`: Core AI, indexing & search modules:
+    *   `core/models_manager.py`: Embedding model registry, lazy loader, and index dimension metadata.
+    *   `core/indexer.py`: Configurable batched indexer with bad-file isolation and OOM fallback.
+    *   `core/time_travel_search.py`: Natural-language temporal parser and hybrid SQLite + FAISS filter.
+*   `features/`: Modular local AI features:
+    *   `features/face_engine.py`: Local InsightFace detection, FAISS face search, and person clustering.
+    *   `features/voice_search.py`: Offline `sounddevice` + `faster-whisper` speech-to-text.
+    *   `features/image_describer.py`: Local BLIP / Ollama Vision captioning, SQLite cache, and visual Q&A.
+*   `ui/`: Reusable Tkinter UI components:
+    *   `ui/spotlight_launcher.py`: Global hotkey floating search bar & clipboard image copy.
+    *   `ui/doodle_pad.py`: Sketch-to-Search canvas mirrored to `PIL.Image`.
+*   `<photo_folder>/.deepsearch/`: Persistent local index (`faiss.index`, `mapping.pkl`, `model_meta.json`, `ocr.db`, `faces.db`, `faces.index`, `thumbnails/`).
 *   `settings.json`: User configuration (gitignored).
 *   `settings.example.json`: Template for configuration.
 

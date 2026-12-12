@@ -58,8 +58,19 @@ def copy_image_to_clipboard(image_path: str) -> bool:
                 tmp_path = tmp.name
 
             try:
-                script = f'set the clipboard to (read (POSIX file "{tmp_path}") as «class PNGf»)'
-                subprocess.run(["osascript", "-e", script], check=True)
+                subprocess.run(
+                    [
+                        "osascript",
+                        "-e",
+                        "on run argv",
+                        "-e",
+                        "set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)",
+                        "-e",
+                        "end run",
+                        tmp_path,
+                    ],
+                    check=True,
+                )
             finally:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)

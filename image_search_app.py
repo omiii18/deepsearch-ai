@@ -288,15 +288,37 @@ class ImageSearchApp:
             self.root.after(0, lambda: messagebox.showerror("Fatal Error", err_msg))
 
     def _update_progress(self, current, total, message):
-        """Thread-safe UI progress update."""
+        """Thread-safe UI progress update for both sidebar and main indexing banner."""
         progress = current / max(1, total)
         percent = int(progress * 100)
+
         def _apply():
             try:
                 self.progress_bar.set(progress)
-                self.status_label.configure(text=f"{percent}% | {message}"[:34])
+                self.status_label.configure(text=f"{percent}% | {current}/{total}")
+                if hasattr(self, "indexing_banner") and hasattr(self, "main_progress_bar"):
+                    if not self.indexing_banner.winfo_ismapped():
+                        self.indexing_banner.pack(fill="x", pady=(0, 12), before=self.results_title)
+                    self.main_progress_bar.set(progress)
+                    self.main_progress_label.configure(
+                        text=f"Indexing {current}/{total} ({percent}%) — {message}"
+                    )
             except Exception:
                 pass
+
+        self.root.after(0, _apply)
+
+    def _hide_indexing_banner(self):
+        """Hide the main indexing progress banner once indexing finishes."""
+        def _apply():
+            try:
+                self.progress_bar.set(1.0)
+                self.status_label.configure(text="Ready")
+                if hasattr(self, "indexing_banner") and self.indexing_banner.winfo_ismapped():
+                    self.indexing_banner.pack_forget()
+            except Exception:
+                pass
+
         self.root.after(0, _apply)
 
     def _check_and_index_photos(self, force_reindex=False):
@@ -342,6 +364,7 @@ class ImageSearchApp:
                     progress_callback=self._update_progress,
                 )
                 self.root.after(0, lambda: self.status_text.set(f"Indexed {final_count} images ({self.selected_model_name})."))
+                self._hide_indexing_banner()
                 
                 # Reload keywords and refresh UI
                 self.SUGGESTION_KEYWORDS = self._load_keywords()
@@ -577,12 +600,13 @@ class ImageSearchApp:
             
         self.save_recent_folder(folder_path)
         self.image_folder_path = folder_path
+        self.save_recent_folder(choice)
         self._save_settings()
 
         self.dashboard_frame.pack_forget()
         self.main_container.pack(fill="both", expand=True)
 
-        self.reindex_thread()
+        self.check_index_thread()
 
     # --- Main UI Overhaul ---
     
@@ -735,6 +759,29 @@ class ImageSearchApp:
         # 3. Main Display Area
         self.display_container = ctk.CTkFrame(self.photos_view, fg_color="transparent")
         self.display_container.pack(fill="both", expand=True, padx=30, pady=(10, 30))
+
+        # Inline Indexing Progress Banner (shown automatically during indexing)
+        self.indexing_banner = ctk.CTkFrame(
+            self.display_container,
+            fg_color="#FFFFFF",
+            corner_radius=10,
+            border_width=1,
+            border_color=self.colors["border"],
+        )
+        self.main_progress_label = ctk.CTkLabel(
+            self.indexing_banner,
+            text="Indexing...",
+            font=("Inter", 12, "bold"),
+            text_color=self.colors["text"],
+        )
+        self.main_progress_label.pack(anchor="w", padx=14, pady=(10, 4))
+        self.main_progress_bar = ctk.CTkProgressBar(
+            self.indexing_banner,
+            height=10,
+            progress_color=self.colors["accent"],
+        )
+        self.main_progress_bar.pack(fill="x", padx=14, pady=(0, 10))
+        self.main_progress_bar.set(0.0)
 
         # Title & Subtitle
         self.results_title = ctk.CTkLabel(self.display_container, text="Recent Matches", font=("Outfit", 24, "bold"), text_color=self.colors["text"])
@@ -1168,7 +1215,7 @@ CRITICAL RULES:
                 self.image_folder_path = choice
                 self.save_recent_folder(choice)
                 self._save_settings()
-                self.reindex_thread()
+                self.check_index_thread()
             else:
                 self.status_text.set("Error: Folder not found.")
 
@@ -1182,7 +1229,7 @@ CRITICAL RULES:
             self.image_folder_path = folder_selected
             self.save_recent_folder(folder_selected)
             self._save_settings()
-            self.reindex_thread()
+            self.check_index_thread()
             
     def _clear_cache(self, silent=False):
         if not silent and not messagebox.askyesno("Clear Cache", "Delete all index data for this folder? You will need to re-index."):
@@ -1235,7 +1282,7 @@ CRITICAL RULES:
             if sys.platform == "darwin":  # macOS
                 subprocess.Popen(["open", "-R", file_path])
             elif sys.platform == "win32": # Windows
-                subprocess.Popen(f'explorer /select,"{os.path.normpath(file_path)}"')
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(file_path)])
             else:                         # Linux
                 subprocess.Popen(["xdg-open", os.path.dirname(file_path)])
         except Exception as e:
@@ -1414,7 +1461,12 @@ CRITICAL RULES:
         except Exception as e:
             print(f"Error generating context tags: {e}")
         
+    def check_index_thread(self):
+        """Check if .deepsearch index exists & is current; only index if needed."""
+        threading.Thread(target=lambda: self._check_and_index_photos(force_reindex=False), daemon=True).start()
+
     def reindex_thread(self):
+        """Force full rebuild of the .deepsearch index."""
         threading.Thread(target=lambda: self._check_and_index_photos(force_reindex=True), daemon=True).start()
 
     def expand_query(self, user_query):
@@ -1576,9 +1628,13 @@ CRITICAL RULES:
                 if os.path.exists(ocr_db_file):
                     conn = sqlite3.connect(ocr_db_file)
                     c = conn.cursor()
-                    c.execute("SELECT filename FROM ocr_data WHERE text_content MATCH ?", (f"{search_base}",))
-                    for row in c.fetchall():
-                        ocr_matches[row[0]] = 100.0
+                    safe_terms = " ".join(
+                        f'"{tok}"' for tok in search_base.replace('"', " ").split() if tok
+                    )
+                    if safe_terms:
+                        c.execute("SELECT filename FROM ocr_data WHERE text_content MATCH ?", (safe_terms,))
+                        for row in c.fetchall():
+                            ocr_matches[row[0]] = 100.0
                     conn.close()
             except Exception:
                 pass
@@ -1902,6 +1958,10 @@ CRITICAL RULES:
         status_lbl = ctk.CTkLabel(top, text="Scan photos to group people locally.", font=("Inter", 12), text_color=self.colors["subtext"])
         status_lbl.pack(side="left")
 
+        face_progress_bar = ctk.CTkProgressBar(win, height=8, progress_color=self.colors["accent"])
+        face_progress_bar.pack(fill="x", padx=16, pady=(0, 8))
+        face_progress_bar.set(0.0)
+
         list_frame = ctk.CTkScrollableFrame(win, fg_color="#FFFFFF")
         list_frame.pack(fill="both", expand=True, padx=16, pady=(0, 16))
 
@@ -1944,13 +2004,19 @@ CRITICAL RULES:
                 ctk.CTkButton(row, text="Rename", width=70, fg_color="#E5E7EB", text_color=self.colors["text"], command=_rename_cluster).pack(side="right", padx=4, pady=6)
 
         def scan_worker():
-            self.root.after(0, lambda: status_lbl.configure(text="Scanning faces..."))
+            self.root.after(0, lambda: (status_lbl.configure(text="Scanning faces..."), face_progress_bar.set(0.0)))
+            def _on_face_prog(c, t, m):
+                prog = c / max(1, t)
+                self.root.after(0, lambda: (
+                    face_progress_bar.set(prog),
+                    status_lbl.configure(text=f"{int(prog*100)}% ({c}/{t}) {m}"[:48])
+                ))
             count = self.face_engine.scan_folder(
                 self.image_folder_path,
                 self.filenames,
-                progress_callback=lambda c, t, m: self.root.after(0, lambda: status_lbl.configure(text=f"{c}/{t} {m}"[:48])),
+                progress_callback=_on_face_prog,
             )
-            self.root.after(0, lambda: status_lbl.configure(text=f"Indexed {count} faces."))
+            self.root.after(0, lambda: (face_progress_bar.set(1.0), status_lbl.configure(text=f"Indexed {count} faces.")))
             self.root.after(0, refresh_clusters)
 
         def ref_photo_search():
@@ -2049,20 +2115,15 @@ CRITICAL RULES:
         run_describe()
 
     def _on_closing(self):
-        """Exit cleanup."""
+        """Exit cleanup (preserves .deepsearch indexed folder for fast future loads)."""
         try:
             if hasattr(self, "spotlight") and self.spotlight is not None:
                 self.spotlight.stop()
-            # Reset folder path on exit
-            self.image_folder_path = ""
             self._save_settings()
-            
-            # cache clear
-            self._clear_cache(silent=True)
-            print("Settings reset and cache cleared on exit.")
+            print("Settings saved; .deepsearch index preserved on exit.")
         except Exception as e:
             print(f"Error during cleanup: {e}")
-        
+
         self.root.destroy()
         sys.exit(0)
 

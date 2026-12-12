@@ -15,8 +15,10 @@ dist/
 # Config
 settings.json
 
-# Cache
+# Cache & local databases
 .cache/
+.deepsearch/
+descriptions.db
 
 # Logs and system files
 *.log

@@ -106,7 +106,8 @@ class ImageDescriber:
                 with torch.no_grad():
                     out = self._blip_model.generate(**inputs, max_new_tokens=60)
                 return self._blip_processor.decode(out[0], skip_special_tokens=True).strip()
-        except Exception:
+        except Exception as exc:
+            print(f"[ImageDescriber] BLIP caption error: {exc}")
             return None
 
     def _try_ollama_vision(self, image_path: str, prompt: str) -> Optional[str]:
@@ -190,7 +191,8 @@ class ImageDescriber:
                 with torch.no_grad():
                     out = self._vqa_model.generate(**inputs, max_new_tokens=30)
                 return self._vqa_processor.decode(out[0], skip_special_tokens=True).strip()
-        except Exception:
+        except Exception as exc:
+            print(f"[ImageDescriber] BLIP VQA error: {exc}")
             return None
 
     def ask_question(self, image_path: str, question: str, ocr_text: str = "") -> str:

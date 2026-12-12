@@ -92,7 +92,14 @@ class VoiceSearchEngine:
 
         if not frames:
             return np.zeros(0, dtype="float32")
-        return np.concatenate(frames).astype("float32")
+        audio = np.concatenate(frames).astype("float32")
+        if float(np.max(np.abs(audio))) == 0.0:
+            raise RuntimeError(
+                "Microphone captured silence (0.0).\n"
+                "On macOS, grant Microphone access to your terminal/IDE/Python under "
+                "System Settings → Privacy & Security → Microphone."
+            )
+        return audio
 
     def transcribe(self, audio: np.ndarray) -> str:
         """Transcribe 16kHz float32 mono audio using faster-whisper."""

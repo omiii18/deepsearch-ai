@@ -12,3 +12,8 @@ tkinterdnd2 # Drag and drop support for Tkinter
 customtkinter # Modern UI library for Tkinter
 pynput # Global hotkey listener for Spotlight launcher
 dateparser # Natural-language date/time parsing for time-travel queries
+insightface # Local face detection and recognition
+onnxruntime # Local ONNX inference runtime for face embeddings
+sounddevice # Microphone audio capture for local voice search
+faster-whisper # Offline speech-to-text (int8) for voice search
+transformers # Local BLIP image captioning & visual Q&A
