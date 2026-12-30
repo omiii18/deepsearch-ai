@@ -156,9 +156,20 @@ class SpotlightLauncher:
 
     def start(self) -> bool:
         """
-        Start the global hotkey listener in a non-blocking daemon thread.
-        Returns False if pynput is unavailable or OS permissions block it.
+        Start the global hotkey listener.
+        On macOS, avoids pynput's background HIToolbox TSMGetInputSourceProperty
+        calls (which trigger SIGTRAP on macOS) by using main-thread bindings / Cocoa.
         """
+        if platform.system() == "Darwin":
+            try:
+                self.root.bind_all("<Command-Shift-space>", lambda _e: self.toggle())
+                self.root.bind_all("<Command-Shift-Space>", lambda _e: self.toggle())
+                print("[Spotlight] Bound <Command-Shift-Space> on macOS main thread.")
+                return True
+            except Exception as exc:
+                print(f"[Spotlight] Could not bind macOS hotkey: {exc}")
+                return False
+
         if keyboard is None:
             print("[Spotlight] pynput is not installed. Run: pip install pynput")
             return False
@@ -173,10 +184,7 @@ class SpotlightLauncher:
             print(f"[Spotlight] Listening for global hotkey: {self.hotkey}")
             return True
         except Exception as exc:
-            print(
-                f"[Spotlight] Could not start global hotkey listener ({exc}).\n"
-                "On macOS, grant Accessibility & Input Monitoring permissions to your terminal/app."
-            )
+            print(f"[Spotlight] Could not start global hotkey listener ({exc}).")
             return False
 
     def stop(self) -> None:

@@ -54,12 +54,15 @@ def resource_path(relative_path):
 
 # --- Mac Bundle Fix ---
 if getattr(sys, 'frozen', False):
-    # Adjust CWD for bundled apps to save data locally
-    # instead of system root
     bundle_dir = os.path.dirname(sys.executable)
     if ".app/Contents/MacOS" in bundle_dir:
-        # Move up 3 levels to get out of the bundle to the folder it sits in
-        os.chdir(os.path.dirname(os.path.dirname(os.path.dirname(bundle_dir))))
+        app_parent = os.path.dirname(os.path.dirname(os.path.dirname(bundle_dir)))
+        if os.access(app_parent, os.W_OK):
+            os.chdir(app_parent)
+        else:
+            support_dir = os.path.expanduser("~/Library/Application Support/DeepSearchAI")
+            os.makedirs(support_dir, exist_ok=True)
+            os.chdir(support_dir)
     else:
         os.chdir(bundle_dir)
 
@@ -137,7 +140,7 @@ class ModernButton(tk.Label):
 class ImageSearchApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("DeepSearch AI")
+        self.root.title("DeepSearch AI v2.0")
         self.root.geometry("1100x700")
 
         # --- State ---
@@ -528,7 +531,7 @@ class ImageSearchApp:
         self.dashboard_frame.pack(fill="both", expand=True)
 
         # Header
-        header_label = ctk.CTkLabel(self.dashboard_frame, text="Welcome to DeepSearch AI", font=("Outfit", 28, "bold"), text_color=self.colors["text"])
+        header_label = ctk.CTkLabel(self.dashboard_frame, text="Welcome to DeepSearch AI v2.0", font=("Outfit", 28, "bold"), text_color=self.colors["text"])
         header_label.pack(pady=(60, 10))
 
         subtitle_label = ctk.CTkLabel(self.dashboard_frame, text="Select a recent folder or open a new one to start searching.", font=("Inter", 14), text_color=self.colors["subtext"])
@@ -624,7 +627,7 @@ class ImageSearchApp:
         self.sidebar.pack_propagate(False)
 
         # Logo
-        logo_label = ctk.CTkLabel(self.sidebar, text="DeepSearch AI", font=("Outfit", 20, "bold"), text_color=self.colors["text"])
+        logo_label = ctk.CTkLabel(self.sidebar, text="DeepSearch AI v2.0", font=("Outfit", 19, "bold"), text_color=self.colors["text"])
         logo_label.pack(pady=(30, 40), padx=20, anchor="w")
 
         # Menu Items
@@ -801,7 +804,7 @@ class ImageSearchApp:
 
         # 4. Search Footer
         self.footer_label = ctk.CTkLabel(self.display_container, 
-                                        text="DeepSearch AI v1.1 | Developed with ❤️ by Omkar Karne", 
+                                        text="DeepSearch AI v2.0 | Developed with ❤️ by Omkar Karne", 
                                         font=("Inter", 10), text_color=self.colors["subtext"])
         self.footer_label.pack(side="bottom", pady=(10, 0))
 
@@ -1902,18 +1905,36 @@ CRITICAL RULES:
             messagebox.showinfo("Voice Search Setup", err)
             return
 
-        self.voice_btn.configure(state="disabled", text="...")
+        # If already listening, clicking the button again stops recording & transcribes immediately
+        if getattr(self, "_voice_stop_event", None) is not None and not self._voice_stop_event.is_set():
+            self._voice_stop_event.set()
+            self.voice_btn.configure(state="disabled", text="⏳")
+            return
+
+        stop_event = threading.Event()
+        self._voice_stop_event = stop_event
+        self.voice_btn.configure(state="normal", text="⏹", fg_color="#FEE2E2")
 
         def on_state(state_msg):
-            self.root.after(0, lambda m=state_msg: self.status_text.set(m))
+            def _u():
+                self.status_text.set(state_msg)
+                if "Transcribing" in state_msg:
+                    self.voice_btn.configure(state="disabled", text="⏳", fg_color="#FFFFFF")
+            self.root.after(0, _u)
 
         def worker():
             try:
-                text = self.voice_engine.listen_and_transcribe(on_state=on_state)
+                text = self.voice_engine.listen_and_transcribe(
+                    on_state=on_state,
+                    stop_event=stop_event,
+                )
                 def _apply():
-                    self.voice_btn.configure(state="normal", text="🎤")
+                    self._voice_stop_event = None
+                    self.voice_btn.configure(state="normal", text="🎤", fg_color="#FFFFFF")
                     if text:
                         self.search_text_var.set(text)
+                        self.search_entry.delete(0, tk.END)
+                        self.search_entry.insert(0, text)
                         self.status_text.set(f"Heard: '{text}'")
                         self.search_thread()
                     else:
@@ -1922,7 +1943,8 @@ CRITICAL RULES:
             except Exception as exc:
                 msg = str(exc)
                 def _err():
-                    self.voice_btn.configure(state="normal", text="🎤")
+                    self._voice_stop_event = None
+                    self.voice_btn.configure(state="normal", text="🎤", fg_color="#FFFFFF")
                     self.status_text.set("Voice search unavailable")
                     messagebox.showwarning("Voice Search", msg)
                 self.root.after(0, _err)

@@ -18,19 +18,6 @@ from typing import Optional
 
 from PIL import Image, ExifTags
 
-try:
-    from transformers import (
-        BlipForConditionalGeneration,
-        BlipForQuestionAnswering,
-        BlipProcessor,
-    )
-    import torch
-except ImportError:
-    BlipForConditionalGeneration = None
-    BlipForQuestionAnswering = None
-    BlipProcessor = None
-    torch = None
-
 
 class ImageDescriber:
     """Local image captioning, SQLite caching, and follow-up visual Q&A."""
@@ -92,7 +79,10 @@ class ImageDescriber:
         conn.close()
 
     def _try_blip_caption(self, image_path: str) -> Optional[str]:
-        if BlipProcessor is None or BlipForConditionalGeneration is None:
+        try:
+            from transformers import BlipForConditionalGeneration, BlipProcessor
+            import torch
+        except ImportError:
             return None
         try:
             if self._blip_processor is None:
@@ -179,7 +169,10 @@ class ImageDescriber:
         return desc
 
     def _try_blip_vqa(self, image_path: str, question: str) -> Optional[str]:
-        if BlipProcessor is None or BlipForQuestionAnswering is None:
+        try:
+            from transformers import BlipForQuestionAnswering, BlipProcessor
+            import torch
+        except ImportError:
             return None
         try:
             if self._vqa_processor is None:
